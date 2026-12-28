@@ -31,12 +31,7 @@ def extract_audio_envelope(media_path, sr=4000):
         FFMPEG_EXE, "-y", "-i", os.path.normpath(media_path),
         "-vn", "-ac", "1", "-ar", str(sr), "-f", "wav", tmp_wav
     ]
-    res = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        creationflags=NO_WINDOW
-    )
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
     if res.returncode != 0 or not os.path.exists(tmp_wav):
         err_msg = res.stderr.decode("utf-8", errors="ignore")[-300:]
         raise RuntimeError(f"FFmpeg xatosi ({os.path.basename(media_path)}):\n{err_msg}")
@@ -53,12 +48,7 @@ def extract_audio_envelope(media_path, sr=4000):
 
 def get_media_info(media_path, default_fps=25):
     cmd = [FFMPEG_EXE, "-i", os.path.normpath(media_path)]
-    res = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        creationflags=NO_WINDOW
-    )
+    res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
     stderr_text = res.stderr.decode("utf-8", errors="ignore")
     sec = 10.0
     for line in stderr_text.splitlines():
@@ -101,7 +91,6 @@ def parse_dnd_paths(raw_data):
             paths.append(raw_data[i:end])
             i = end + 1
     return [p for p in paths if os.path.isfile(p)]
-
 def build_multicam_xml(tracks_dict, output_xml, fps=25):
     xmeml = ET.Element("xmeml", version="4")
     seq = ET.SubElement(xmeml, "sequence")
@@ -109,50 +98,35 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
     rate = ET.SubElement(seq, "rate")
     ET.SubElement(rate, "timebase").text = str(fps)
     ET.SubElement(rate, "ntsc").text = "FALSE"
-
     media = ET.SubElement(seq, "media")
     video = ET.SubElement(media, "video")
     audio = ET.SubElement(media, "audio")
-
-    all_clips = []
-    for t_name, clips in tracks_dict.items():
-        for c in clips:
-            all_clips.append(c)
-
+    all_clips = [c for clips in tracks_dict.values() for c in clips]
     min_offset = min(c["offset"] for c in all_clips)
     for c in all_clips:
         c["start_frame"] = int(round((c["offset"] - min_offset) * fps))
-
     max_end = max(c["start_frame"] + c["duration"] for c in all_clips)
     ET.SubElement(seq, "duration").text = str(max_end)
-
     file_counter = 1
-    track_order = ["Kamera 1", "Kamera 2", "Kamera 3", "Kamera 4", "Audio (Diktofon)"]
-
-    for t_name in track_order:
+    for t_name in ["Kamera 1", "Kamera 2", "Kamera 3", "Kamera 4", "Audio (Diktofon)"]:
         clips = tracks_dict.get(t_name, [])
         if not clips:
             continue
         clips.sort(key=lambda x: x["start_frame"])
-
         last_end = 0
         for c in clips:
             if c["start_frame"] < last_end:
                 c["start_frame"] = last_end
             last_end = c["start_frame"] + c["duration"]
-
         is_audio_track = (t_name == "Audio (Diktofon)")
         vtrack = None if is_audio_track else ET.SubElement(video, "track")
         atrack = ET.SubElement(audio, "track")
-
         for c in clips:
             fid = f"file-{file_counter}"
             file_counter += 1
             file_url = "file://localhost/" + os.path.abspath(c["path"]).replace("\\", "/")
             fname = os.path.basename(c["path"])
-            ext = os.path.splitext(fname)[1].lower()
-            is_audio_file = ext in [".wav", ".mp3", ".aac", ".m4a", ".flac"]
-
+            is_audio_file = os.path.splitext(fname)[1].lower() in [".wav", ".mp3", ".aac", ".m4a", ".flac"]
             if vtrack is not None and not is_audio_file:
                 vclip = ET.SubElement(vtrack, "clipitem", id=f"vclip-{file_counter}")
                 ET.SubElement(vclip, "name").text = fname
@@ -165,7 +139,6 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
                 ET.SubElement(f_el, "duration").text = str(c["duration"])
-
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
                 ET.SubElement(aclip, "duration").text = str(c["duration"])
@@ -186,34 +159,27 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
                 ET.SubElement(f_el, "duration").text = str(c["duration"])
-
     xml_str = minidom.parseString(ET.tostring(xmeml)).toprettyxml(indent="  ")
     with open(output_xml, "w", encoding="utf-8") as f:
         f.write(xml_str)
-
 class TrackBox(tk.Frame):
     def __init__(self, parent, title, accent_color):
         super().__init__(parent, bg="#181825", highlightbackground=accent_color, highlightthickness=1)
         self.title = title
         self.files = []
-
         header = tk.Frame(self, bg="#181825")
         header.pack(fill=tk.X, padx=6, pady=4)
-
         tk.Label(header, text=title, font=("Segoe UI", 10, "bold"), bg="#181825", fg=accent_color).pack(side=tk.LEFT)
         tk.Button(header, text="Tozalash", command=self.clear, bg="#313244", fg="#f38ba8", font=("Segoe UI", 8), relief=tk.FLAT, padx=6).pack(side=tk.RIGHT)
         tk.Button(header, text="+ Qo'shish", command=self.browse, bg="#313244", fg="#cdd6f4", font=("Segoe UI", 8), relief=tk.FLAT, padx=6).pack(side=tk.RIGHT, padx=4)
-
         self.listbox = tk.Listbox(self, bg="#1e1e2e", fg="#cdd6f4", font=("Consolas", 9), height=7, relief=tk.FLAT, selectbackground="#45475a")
         self.listbox.pack(fill=tk.BOTH, expand=True, padx=6, pady=(0, 6))
         self.listbox.insert(tk.END, "  [Fayllarni shu yerga surib tashlang]")
-
         self.listbox.drop_target_register(DND_FILES)
         self.listbox.dnd_bind("<<Drop>>", self.on_drop)
 
     def on_drop(self, event):
-        paths = parse_dnd_paths(event.data)
-        self.add_paths(paths)
+        self.add_paths(parse_dnd_paths(event.data))
 
     def browse(self):
         paths = filedialog.askopenfilenames(title=f"{self.title} uchun fayllar", filetypes=[("Media", "*.mp4 *.mov *.mkv *.avi *.mts *.mxf *.wav *.mp3 *.m4a *.aac"), ("Barchasi", "*.*")])
@@ -240,9 +206,96 @@ class AutoSyncMultiCamApp:
         self.root.title("AutoSync Pro — Multi-Cam (PluralEyes Alternative)")
         self.root.geometry("960x640")
         self.root.configure(bg="#11111b")
-
-        style = ttk.Style()
-        style.theme_use("clam")
-
+        ttk.Style().theme_use("clam")
         top = tk.Frame(root, bg="#11111b")
         top.pack(fill=tk.X, padx=16, pady=10)
+        tk.Label(top, text="AutoSync Pro — 4 Kamerali Sinxronizator", font=("Segoe UI", 15, "bold"), bg="#11111b", fg="#cdd6f4").pack(side=tk.LEFT)
+        fps_box = tk.Frame(top, bg="#11111b")
+        fps_box.pack(side=tk.RIGHT)
+        tk.Label(fps_box, text="FPS:", bg="#11111b", fg="#cdd6f4", font=("Segoe UI", 10)).pack(side=tk.LEFT, padx=5)
+        self.fps_var = tk.StringVar(value="25")
+        ttk.Combobox(fps_box, textvariable=self.fps_var, values=["24", "25", "30", "50", "60"], width=5, state="readonly").pack(side=tk.LEFT)
+        grid = tk.Frame(root, bg="#11111b")
+        grid.pack(fill=tk.BOTH, expand=True, padx=16, pady=4)
+        grid.columnconfigure(0, weight=1)
+        grid.columnconfigure(1, weight=1)
+        grid.rowconfigure(0, weight=1)
+        grid.rowconfigure(1, weight=1)
+        self.tracks = {}
+        for idx, (name, color, r, c) in enumerate([("Kamera 1", "#89b4fa", 0, 0), ("Kamera 2", "#a6e3a1", 0, 1), ("Kamera 3", "#f9e2af", 1, 0), ("Kamera 4", "#cba6f7", 1, 1)]):
+            self.tracks[name] = TrackBox(grid, name, color)
+            self.tracks[name].grid(row=r, column=c, sticky="nsew", padx=5, pady=5)
+        self.tracks["Audio (Diktofon)"] = TrackBox(root, "Audio (Diktofon)", "#fab387")
+        self.tracks["Audio (Diktofon)"].pack(fill=tk.X, padx=21, pady=5)
+        bottom = tk.Frame(root, bg="#11111b")
+        bottom.pack(fill=tk.X, padx=21, pady=10)
+        self.sync_btn = tk.Button(bottom, text="SINXRONLASH VA PREMIERE XML SAQLASH", command=self.start_sync, bg="#a6e3a1", fg="#11111b", font=("Segoe UI", 11, "bold"), padx=20, pady=10, relief=tk.FLAT)
+        self.sync_btn.pack(side=tk.RIGHT)
+        self.status = tk.Label(bottom, text="Provodnikdan fayllarni kerakli oyna ichiga surib tashlang.", bg="#11111b", fg="#a6adc8", font=("Segoe UI", 10))
+        self.status.pack(side=tk.LEFT)
+
+    def start_sync(self):
+        active_tracks = {k: v.files for k, v in self.tracks.items() if len(v.files) > 0}
+        if sum(len(f) for f in active_tracks.values()) < 2 or len(active_tracks) < 2:
+            messagebox.showwarning("Diqqat", "Kamida 2 ta kamera (yoki 1 kamera + Audio) bo'limiga fayl tashlang!")
+            return
+        save_path = filedialog.asksaveasfilename(defaultextension=".xml", filetypes=[("Premiere / Resolve XML", "*.xml")], initialfile="AutoSync_MultiCam.xml")
+        if not save_path:
+            return
+        self.sync_btn.config(state=tk.DISABLED)
+        threading.Thread(target=self.run_sync, args=(active_tracks, save_path), daemon=True).start()
+
+    def run_sync(self, active_tracks, save_path):
+        try:
+            fps = int(self.fps_var.get())
+            sr = 4000
+            parsed = {}
+            total = sum(len(v) for v in active_tracks.values())
+            done = 0
+            for t_name, paths in active_tracks.items():
+                parsed[t_name] = []
+                for p in paths:
+                    done += 1
+                    self.status.config(text=f"O'qilmoqda ({done}/{total}): {os.path.basename(p)}")
+                    arr, _ = extract_audio_envelope(p, sr=sr)
+                    dur_frames, dur_sec = get_media_info(p, default_fps=fps)
+                    parsed[t_name].append({"path": p, "audio": arr, "duration": dur_frames, "dur_sec": dur_sec, "offset": 0.0})
+            ref_track = "Audio (Diktofon)" if "Audio (Diktofon)" in parsed else list(parsed.keys())[0]
+            ref_clips = parsed[ref_track]
+            gap_sec = 2.0
+            ref_timeline = []
+            cursor_sec = 0.0
+            for rc in ref_clips:
+                rc["offset"] = cursor_sec
+                if len(ref_timeline) > 0:
+                    ref_timeline.append(np.zeros(int(gap_sec * sr), dtype=np.float32))
+                ref_timeline.append(rc["audio"])
+                cursor_sec += rc["dur_sec"] + gap_sec
+            master_audio = np.concatenate(ref_timeline) if ref_timeline else np.array([], dtype=np.float32)
+            self.status.config(text="Ovoz to'lqinlari solishtirilmoqda...")
+            for t_name, clips in parsed.items():
+                if t_name == ref_track:
+                    continue
+                fallback_cursor = 0.0
+                for c in clips:
+                    offset_sec, conf = find_best_offset(master_audio, c["audio"], sr=sr)
+                    if conf > 4.5:
+                        c["offset"] = offset_sec
+                        fallback_cursor = offset_sec + c["dur_sec"] + 1.0
+                    else:
+                        c["offset"] = fallback_cursor
+                        fallback_cursor += c["dur_sec"] + 1.0
+            self.status.config(text="Premiere Pro Multi-cam XML yaratilmoqda...")
+            build_multicam_xml(parsed, save_path, fps=fps)
+            self.status.config(text="Tayyor! Barcha kameralar sinxronlandi.")
+            messagebox.showinfo("Muvaffaqiyatli", f"Multi-cam XML tayyor!\nSaqlandi: {save_path}")
+        except Exception as e:
+            self.status.config(text="Xatolik yuz berdi.")
+            messagebox.showerror("Xato", str(e))
+        finally:
+            self.sync_btn.config(state=tk.NORMAL)
+
+if __name__ == "__main__":
+    root = TkinterDnD.Tk()
+    app = AutoSyncMultiCamApp(root)
+    root.mainloop()
