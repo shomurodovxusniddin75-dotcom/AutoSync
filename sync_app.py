@@ -127,6 +127,8 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
     ET.SubElement(v_rate, "ntsc").text = "FALSE"
     ET.SubElement(v_sc, "width").text = "1920"
     ET.SubElement(v_sc, "height").text = "1080"
+    ET.SubElement(v_sc, "pixelaspectratio").text = "square"
+    ET.SubElement(v_sc, "anamorphic").text = "FALSE"
     audio = ET.SubElement(media, "audio")
 
     track_order = ["Kamera 1", "Kamera 2", "Kamera 3", "Kamera 4", "Audio (Diktofon)"]
