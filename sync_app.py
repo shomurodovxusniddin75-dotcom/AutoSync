@@ -73,23 +73,19 @@ def get_media_info(media_path, default_fps=25):
                 pass
     return max(1, int(round(sec * default_fps))), sec, creation_ts
 
-def find_best_offset_after(ref_audio, target_audio, min_start_sec=0.0, sr=4000):
+def find_best_offset_global(ref_audio, target_audio, sr=4000):
     if len(ref_audio) == 0 or len(target_audio) == 0:
-        return min_start_sec, 0.0
-    search_start_sec = max(0.0, min_start_sec - 2.0)
-    start_sample = int(search_start_sec * sr)
-    if start_sample >= len(ref_audio):
-        return min_start_sec, 0.0
-    sub_ref = ref_audio[start_sample:]
-    corr = fftconvolve(sub_ref, target_audio[::-1], mode="full")
+        return 0.0, 0.0
+    corr = fftconvolve(ref_audio, target_audio[::-1], mode="full")
     abs_corr = np.abs(corr)
     best_idx = int(np.argmax(abs_corr))
     peak_val = float(abs_corr[best_idx])
     mean_val = float(np.mean(abs_corr)) + 1e-9
     confidence = peak_val / mean_val
     shift_samples = best_idx - (len(target_audio) - 1)
-    found_sec = (start_sample + shift_samples) / float(sr)
-    return max(min_start_sec, found_sec), confidence
+    found_sec = shift_samples / float(sr)
+    return max(0.0, found_sec), confidence
+
 
 def parse_dnd_paths(raw_data):
     raw_data = raw_data.strip()
@@ -401,17 +397,18 @@ class AutoSyncMultiCamApp:
             for t_name, clips in parsed.items():
                 if t_name == ref_track:
                     continue
-                min_allowed_sec = 0.0
+                last_valid_end = 0.0
                 for c in clips:
-                    offset_sec, conf = find_best_offset_after(master_audio, c["audio"], min_start_sec=min_allowed_sec, sr=sr)
-                    if conf > 4.5:
-                        c["offset"] = offset_sec
+                    offset_sec, conf = find_best_offset_global(master_audio, c["audio"], sr=sr)
+                    if conf > 4.5 and offset_sec >= (last_valid_end - 2.0):
+                        c["offset"] = max(last_valid_end, offset_sec)
                         c["synced"] = True
-                        min_allowed_sec = offset_sec + c["dur_sec"]
+                        last_valid_end = c["offset"] + c["dur_sec"]
                     else:
-                        c["offset"] = min_allowed_sec
+                        c["offset"] = last_valid_end
                         c["synced"] = False
                         unsynced_count += 1
+
 
             self.status.config(text="Premiere Pro Multi-cam XML yaratilmoqda...")
             build_multicam_xml(parsed, save_path, fps=fps)
