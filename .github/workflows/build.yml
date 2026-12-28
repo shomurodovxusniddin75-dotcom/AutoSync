@@ -14,13 +14,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Download Static FFmpeg
+      - name: Install FFmpeg via Winget
         shell: pwsh
         run: |
-          Invoke-WebRequest -Uri "https://gyan.dev" -OutFile "ffmpeg.zip"
-          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_extracted"
-          $ffmpegExe = Get-ChildItem -Path "ffmpeg_extracted" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-          Copy-Item $ffmpegExe.FullName -Destination "ffmpeg.exe"
+          winget install --id=Gyan.FFmpeg -e --accept-source-agreements --accept-package-agreements
+          $ffmpegPath = Get-ChildItem -Path "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          Copy-Item $ffmpegPath.FullName -Destination "ffmpeg.exe"
       - name: Install dependencies
         run: |
           pip install numpy scipy tkinterdnd2 pyinstaller
