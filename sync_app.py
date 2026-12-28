@@ -76,8 +76,7 @@ def get_media_info(media_path, default_fps=25):
 def find_best_offset_after(ref_audio, target_audio, min_start_sec=0.0, sr=4000):
     if len(ref_audio) == 0 or len(target_audio) == 0:
         return min_start_sec, 0.0
-    # Klip boshlanishidan biroz oldingi (5 soniya) qismdan ham qidirishga ruxsat beramiz
-    search_start_sec = max(0.0, min_start_sec - 5.0)
+    search_start_sec = max(0.0, min_start_sec - 2.0)
     start_sample = int(search_start_sec * sr)
     if start_sample >= len(ref_audio):
         return min_start_sec, 0.0
@@ -88,17 +87,6 @@ def find_best_offset_after(ref_audio, target_audio, min_start_sec=0.0, sr=4000):
     peak_val = float(abs_corr[best_idx])
     mean_val = float(np.mean(abs_corr)) + 1e-9
     confidence = peak_val / mean_val
-
-    margin = sr * 2
-    temp_corr = abs_corr.copy()
-    s_m = max(0, best_idx - margin)
-    e_m = min(len(temp_corr), best_idx + margin)
-    temp_corr[s_m:e_m] = 0.0
-    second_peak = float(np.max(temp_corr)) + 1e-9
-    uniqueness = peak_val / second_peak
-    if uniqueness < 1.20:
-        confidence *= 0.45
-
     shift_samples = best_idx - (len(target_audio) - 1)
     found_sec = (start_sample + shift_samples) / float(sr)
     return max(min_start_sec, found_sec), confidence
@@ -416,7 +404,7 @@ class AutoSyncMultiCamApp:
                 min_allowed_sec = 0.0
                 for c in clips:
                     offset_sec, conf = find_best_offset_after(master_audio, c["audio"], min_start_sec=min_allowed_sec, sr=sr)
-                    if conf > 7.5:
+                    if conf > 4.5:
                         c["offset"] = offset_sec
                         c["synced"] = True
                         min_allowed_sec = offset_sec + c["dur_sec"]
@@ -424,7 +412,6 @@ class AutoSyncMultiCamApp:
                         c["offset"] = min_allowed_sec
                         c["synced"] = False
                         unsynced_count += 1
-                        min_allowed_sec += c["dur_sec"]
 
             self.status.config(text="Premiere Pro Multi-cam XML yaratilmoqda...")
             build_multicam_xml(parsed, save_path, fps=fps)
