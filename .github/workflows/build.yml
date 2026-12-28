@@ -14,12 +14,19 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Download Static FFmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://gyan.dev" -OutFile "ffmpeg.zip"
+          Expand-Archive -Path "ffmpeg.zip" -DestinationPath "ffmpeg_extracted"
+          $ffmpegExe = Get-ChildItem -Path "ffmpeg_extracted" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          Copy-Item $ffmpegExe.FullName -Destination "ffmpeg.exe"
       - name: Install dependencies
         run: |
-          pip install numpy scipy imageio-ffmpeg pyinstaller
+          pip install numpy scipy tkinterdnd2 pyinstaller
       - name: Build EXE
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "AutoSyncPro" sync_app.py
+          pyinstaller --noconfirm --onefile --windowed --add-binary "ffmpeg.exe;." --collect-all tkinterdnd2 --name "AutoSyncPro" sync_app.py
       - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
