@@ -94,13 +94,20 @@ def parse_dnd_paths(raw_data):
     return [p for p in paths if os.path.isfile(p)]
 def build_multicam_xml(tracks_dict, output_xml, fps=25):
     xmeml = ET.Element("xmeml", version="4")
-    seq = ET.SubElement(xmeml, "sequence")
+    seq = ET.SubElement(xmeml, "sequence", id="sequence-1")
     ET.SubElement(seq, "name").text = "AutoSync_MultiCam"
     rate = ET.SubElement(seq, "rate")
     ET.SubElement(rate, "timebase").text = str(fps)
     ET.SubElement(rate, "ntsc").text = "FALSE"
     media = ET.SubElement(seq, "media")
     video = ET.SubElement(media, "video")
+    v_format = ET.SubElement(video, "format")
+    v_sc = ET.SubElement(v_format, "samplecharacteristics")
+    v_rate = ET.SubElement(v_sc, "rate")
+    ET.SubElement(v_rate, "timebase").text = str(fps)
+    ET.SubElement(v_rate, "ntsc").text = "FALSE"
+    ET.SubElement(v_sc, "width").text = "1920"
+    ET.SubElement(v_sc, "height").text = "1080"
     audio = ET.SubElement(media, "audio")
     all_clips = [c for clips in tracks_dict.values() for c in clips]
     min_offset = min(c["offset"] for c in all_clips)
@@ -133,6 +140,9 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 vclip = ET.SubElement(vtrack, "clipitem", id=f"vclip-{file_counter}")
                 ET.SubElement(vclip, "name").text = fname
                 ET.SubElement(vclip, "duration").text = str(c["duration"])
+                c_rate = ET.SubElement(vclip, "rate")
+                ET.SubElement(c_rate, "timebase").text = str(fps)
+                ET.SubElement(c_rate, "ntsc").text = "FALSE"
                 ET.SubElement(vclip, "start").text = str(c["start_frame"])
                 ET.SubElement(vclip, "end").text = str(c["start_frame"] + c["duration"])
                 ET.SubElement(vclip, "in").text = "0"
@@ -141,12 +151,19 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
                 ET.SubElement(f_el, "duration").text = str(c["duration"])
+                f_rate = ET.SubElement(f_el, "rate")
+                ET.SubElement(f_rate, "timebase").text = str(fps)
+                ET.SubElement(f_rate, "ntsc").text = "FALSE"
                 f_media = ET.SubElement(f_el, "media")
                 ET.SubElement(f_media, "video")
-                ET.SubElement(f_media, "audio")
+                f_aud = ET.SubElement(f_media, "audio")
+                ET.SubElement(f_aud, "channelcount").text = "2"
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
                 ET.SubElement(aclip, "duration").text = str(c["duration"])
+                ac_rate = ET.SubElement(aclip, "rate")
+                ET.SubElement(ac_rate, "timebase").text = str(fps)
+                ET.SubElement(ac_rate, "ntsc").text = "FALSE"
                 ET.SubElement(aclip, "start").text = str(c["start_frame"])
                 ET.SubElement(aclip, "end").text = str(c["start_frame"] + c["duration"])
                 ET.SubElement(aclip, "in").text = "0"
@@ -156,6 +173,9 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
                 ET.SubElement(aclip, "duration").text = str(c["duration"])
+                ac_rate = ET.SubElement(aclip, "rate")
+                ET.SubElement(ac_rate, "timebase").text = str(fps)
+                ET.SubElement(ac_rate, "ntsc").text = "FALSE"
                 ET.SubElement(aclip, "start").text = str(c["start_frame"])
                 ET.SubElement(aclip, "end").text = str(c["start_frame"] + c["duration"])
                 ET.SubElement(aclip, "in").text = "0"
@@ -164,11 +184,17 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
                 ET.SubElement(f_el, "duration").text = str(c["duration"])
+                f_rate = ET.SubElement(f_el, "rate")
+                ET.SubElement(f_rate, "timebase").text = str(fps)
+                ET.SubElement(f_rate, "ntsc").text = "FALSE"
                 f_media = ET.SubElement(f_el, "media")
-                ET.SubElement(f_media, "audio")
-    xml_str = minidom.parseString(ET.tostring(xmeml)).toprettyxml(indent="  ")
+                f_aud = ET.SubElement(f_media, "audio")
+                ET.SubElement(f_aud, "channelcount").text = "2"
+    raw_xml = ET.tostring(xmeml, encoding="utf-8")
+    pretty_xml = minidom.parseString(raw_xml).toprettyxml(indent="  ")
+    pretty_xml = pretty_xml.replace('<?xml version="1.0" ?>', '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>')
     with open(output_xml, "w", encoding="utf-8") as f:
-        f.write(xml_str)
+        f.write(pretty_xml)
 class TrackBox(tk.Frame):
     def __init__(self, parent, title, accent_color):
         super().__init__(parent, bg="#181825", highlightbackground=accent_color, highlightthickness=1)
