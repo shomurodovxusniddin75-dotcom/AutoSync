@@ -1,6 +1,4 @@
 import urllib.parse
-import datetime
-import re
 import os
 import sys
 import shutil
@@ -28,10 +26,6 @@ def get_ffmpeg_path():
 FFMPEG_EXE = get_ffmpeg_path()
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
-def natural_sort_key(path):
-    name = os.path.basename(path).lower()
-    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name)]
-
 def extract_audio_envelope(media_path, sr=4000):
     tmp_wav = tempfile.NamedTemporaryFile(suffix=".wav", delete=False).name
     cmd = [
@@ -53,27 +47,20 @@ def extract_audio_envelope(media_path, sr=4000):
         data /= peak
     return data, rate
 
-def get_media_info(media_path, default_fps=25):
-    norm_p = os.path.normpath(media_path)
-    cmd = [FFMPEG_EXE, "-i", norm_p]
+def get_media_duration_frames(media_path, default_fps=25):
+    cmd = [FFMPEG_EXE, "-i", os.path.normpath(media_path)]
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
     stderr_text = res.stderr.decode("utf-8", errors="ignore")
     sec = 10.0
-    creation_ts = os.path.getmtime(norm_p)
     for line in stderr_text.splitlines():
         if "Duration:" in line:
             t_str = line.split("Duration:")[1].split(",")[0].strip()
             h, m, s = t_str.split(":")
             sec = int(h) * 3600 + int(m) * 60 + float(s)
-        elif "creation_time" in line:
-            try:
-                raw_dt = line.split(":", 1)[1].strip().replace("Z", "+00:00")
-                creation_ts = datetime.datetime.fromisoformat(raw_dt).timestamp()
-            except Exception:
-                pass
-    return max(1, int(round(sec * default_fps))), sec, creation_ts
+            break
+    return max(1, int(round(sec * default_fps))), sec
 
-def find_best_offset_global(ref_audio, target_audio, sr=4000):
+def find_best_offset(ref_audio, target_audio, sr=4000):
     if len(ref_audio) == 0 or len(target_audio) == 0:
         return 0.0, 0.0
     corr = fftconvolve(ref_audio, target_audio[::-1], mode="full")
@@ -83,9 +70,7 @@ def find_best_offset_global(ref_audio, target_audio, sr=4000):
     mean_val = float(np.mean(abs_corr)) + 1e-9
     confidence = peak_val / mean_val
     shift_samples = best_idx - (len(target_audio) - 1)
-    found_sec = shift_samples / float(sr)
-    return max(0.0, found_sec), confidence
-
+    return shift_samples / float(sr), confidence
 
 def parse_dnd_paths(raw_data):
     raw_data = raw_data.strip()
@@ -137,60 +122,24 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
     ET.SubElement(v_sc, "anamorphic").text = "FALSE"
     audio = ET.SubElement(media, "audio")
 
-    track_order = ["Kamera 1", "Kamera 2", "Kamera 3", "Kamera 4", "Audio (Diktofon)"]
-
     all_clips = [c for clips in tracks_dict.values() for c in clips]
     min_offset = min(c["offset"] for c in all_clips)
     for c in all_clips:
         c["start_frame"] = int(round((c["offset"] - min_offset) * fps))
-
-    # Har bir trek ichida raqam tartibini qat'iy saqlash (003 hech qachon 001 dan oldin kelmaydi)
-    for t_name in track_order:
-        clips = tracks_dict.get(t_name, [])
-        if not clips:
-            continue
-        cursor = 0
-        for c in clips:
-            if c.get("synced", True):
-                if c["start_frame"] < cursor:
-                    c["start_frame"] = cursor
-            else:
-                c["start_frame"] = cursor
-            cursor = c["start_frame"] + c["duration"]
-
-    # Hech bir kamerada yozuv bo'lmagan bo'sh oraliqlarni Ripple Delete kabi yopish
-    intervals = sorted((c["start_frame"], c["start_frame"] + c["duration"]) for c in all_clips)
-    merged = []
-    for st, en in intervals:
-        if not merged or st > merged[-1][1]:
-            merged.append([st, en])
-        else:
-            merged[-1][1] = max(merged[-1][1], en)
-
-    def compress_frame(f):
-        removed = 0
-        prev_end = 0
-        for st, en in merged:
-            if st > prev_end:
-                gap = st - prev_end
-                if f >= st:
-                    removed += gap
-                elif f > prev_end:
-                    removed += (f - prev_end)
-            prev_end = en
-        return max(0, f - removed)
-
-    for c in all_clips:
-        c["start_frame"] = compress_frame(c["start_frame"])
-
     max_end = max(c["start_frame"] + c["duration"] for c in all_clips)
     ET.SubElement(seq, "duration").text = str(max_end)
 
     file_counter = 1
-    for t_name in track_order:
+    for t_name in ["Kamera 1", "Kamera 2", "Kamera 3", "Kamera 4", "Audio (Diktofon)"]:
         clips = tracks_dict.get(t_name, [])
         if not clips:
             continue
+        clips.sort(key=lambda x: x["start_frame"])
+        last_end = 0
+        for c in clips:
+            if c["start_frame"] < last_end:
+                c["start_frame"] = last_end
+            last_end = c["start_frame"] + c["duration"]
         is_audio_track = (t_name == "Audio (Diktofon)")
         vtrack = None if is_audio_track else ET.SubElement(video, "track")
         atrack = ET.SubElement(audio, "track")
@@ -226,7 +175,6 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 f_aud = ET.SubElement(f_media, "audio")
                 ET.SubElement(f_aud, "channelcount").text = "2"
 
-                # Videoning o'z ovozi ham xuddi video kabi moviy ko'k (Cerulean) yoki qizil (Rose) bo'ladi
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
                 ET.SubElement(aclip, "duration").text = str(c["duration"])
@@ -240,7 +188,6 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 add_premiere_label(aclip, is_synced, is_external_audio=False)
                 ET.SubElement(aclip, "file", id=fid)
             else:
-                # Alohida Audio (Diktofon) fayli — yashil (Forest) yoki qizil (Rose)
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
                 ET.SubElement(aclip, "duration").text = str(c["duration"])
@@ -296,7 +243,7 @@ class TrackBox(tk.Frame):
             return
         if not self.files:
             self.listbox.delete(0, tk.END)
-        for p in sorted(paths, key=natural_sort_key):
+        for p in sorted(paths):
             if p not in self.files:
                 self.files.append(p)
                 self.listbox.insert(tk.END, os.path.basename(p))
@@ -360,27 +307,15 @@ class AutoSyncMultiCamApp:
             done = 0
             for t_name, paths in active_tracks.items():
                 parsed[t_name] = []
-                sorted_paths = sorted(paths, key=lambda p: (natural_sort_key(p), os.path.getmtime(p)))
-                for p in sorted_paths:
+                for p in sorted(paths):
                     done += 1
                     self.status.config(text=f"O'qilmoqda ({done}/{total}): {os.path.basename(p)}")
                     arr, _ = extract_audio_envelope(p, sr=sr)
-                    dur_frames, dur_sec, c_ts = get_media_info(p, default_fps=fps)
-                    parsed[t_name].append({
-                        "path": p, "audio": arr, "duration": dur_frames,
-                        "dur_sec": dur_sec, "creation_ts": c_ts,
-                        "offset": 0.0, "synced": True
-                    })
-
-            # Eng uzun davomiylikka ega video kamera trekini tayanch (Master) qilib olamiz
-            video_tracks = [k for k in parsed.keys() if k != "Audio (Diktofon)"]
-            if video_tracks:
-                ref_track = max(video_tracks, key=lambda k: sum(x["dur_sec"] for x in parsed[k]))
-            else:
-                ref_track = list(parsed.keys())[0]
-
+                    dur_frames, dur_sec = get_media_duration_frames(p, default_fps=fps)
+                    parsed[t_name].append({"path": p, "audio": arr, "duration": dur_frames, "dur_sec": dur_sec, "offset": 0.0, "synced": True})
+            ref_track = "Audio (Diktofon)" if "Audio (Diktofon)" in parsed else list(parsed.keys())[0]
             ref_clips = parsed[ref_track]
-            gap_sec = 2.0
+            gap_sec = 1.0
             ref_timeline = []
             cursor_sec = 0.0
             for rc in ref_clips:
@@ -391,25 +326,23 @@ class AutoSyncMultiCamApp:
                 ref_timeline.append(rc["audio"])
                 cursor_sec += rc["dur_sec"] + gap_sec
             master_audio = np.concatenate(ref_timeline) if ref_timeline else np.array([], dtype=np.float32)
-
-            self.status.config(text=f"Tayanch ({ref_track}) bo'yicha ovozlar va Audio sinxronlanmoqda...")
+            self.status.config(text="Ovoz to'lqinlari solishtirilmoqda...")
             unsynced_count = 0
             for t_name, clips in parsed.items():
                 if t_name == ref_track:
                     continue
-                last_valid_end = 0.0
+                last_offset_sec = 0.0
                 for c in clips:
-                    offset_sec, conf = find_best_offset_global(master_audio, c["audio"], sr=sr)
-                    if conf > 4.5 and offset_sec >= (last_valid_end - 2.0):
-                        c["offset"] = max(last_valid_end, offset_sec)
+                    offset_sec, conf = find_best_offset(master_audio, c["audio"], sr=sr)
+                    if conf > 4.5:
+                        c["offset"] = offset_sec
                         c["synced"] = True
-                        last_valid_end = c["offset"] + c["dur_sec"]
+                        last_offset_sec = offset_sec + c["dur_sec"]
                     else:
-                        c["offset"] = last_valid_end
+                        c["offset"] = last_offset_sec
                         c["synced"] = False
                         unsynced_count += 1
-
-
+                        last_offset_sec += c["dur_sec"]
             self.status.config(text="Premiere Pro Multi-cam XML yaratilmoqda...")
             build_multicam_xml(parsed, save_path, fps=fps)
             self.status.config(text=f"Tayyor! Topilmagan kliplar (qizil): {unsynced_count} ta.")
@@ -427,4 +360,3 @@ if __name__ == "__main__":
     root = TkinterDnD.Tk()
     app = AutoSyncMultiCamApp(root)
     root.mainloop()
-
