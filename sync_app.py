@@ -142,7 +142,8 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
             last_end = c["start_frame"] + c["duration"]
         is_audio_track = (t_name == "Audio (Diktofon)")
         vtrack = None if is_audio_track else ET.SubElement(video, "track")
-        atrack = ET.SubElement(audio, "track")
+        atrack = ET.SubElement(audio, "track", **{"MZ.TrackAudioChannelType": "Stereo"})
+
         for c in clips:
             fid = f"file-{file_counter}"
             file_counter += 1
@@ -174,6 +175,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_media, "video")
                 f_aud = ET.SubElement(f_media, "audio")
                 ET.SubElement(f_aud, "channelcount").text = "2"
+                ET.SubElement(f_aud, "layout").text = "stereo"
 
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
@@ -209,6 +211,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 f_media = ET.SubElement(f_el, "media")
                 f_aud = ET.SubElement(f_media, "audio")
                 ET.SubElement(f_aud, "channelcount").text = "2"
+                ET.SubElement(f_aud, "layout").text = "stereo"
 
     raw_xml = ET.tostring(xmeml, encoding="utf-8")
     pretty_xml = minidom.parseString(raw_xml).toprettyxml(indent="  ")
