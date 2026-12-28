@@ -1,4 +1,6 @@
 import urllib.parse
+import datetime
+import json
 import os
 import sys
 import shutil
@@ -48,17 +50,24 @@ def extract_audio_envelope(media_path, sr=4000):
     return data, rate
 
 def get_media_info(media_path, default_fps=25):
-    cmd = [FFMPEG_EXE, "-i", os.path.normpath(media_path)]
+    norm_p = os.path.normpath(media_path)
+    cmd = [FFMPEG_EXE, "-i", norm_p]
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
     stderr_text = res.stderr.decode("utf-8", errors="ignore")
     sec = 10.0
+    creation_ts = os.path.getmtime(norm_p)
     for line in stderr_text.splitlines():
         if "Duration:" in line:
             t_str = line.split("Duration:")[1].split(",")[0].strip()
             h, m, s = t_str.split(":")
             sec = int(h) * 3600 + int(m) * 60 + float(s)
-            break
-    return max(1, int(round(sec * default_fps))), sec
+        elif "creation_time" in line:
+            try:
+                raw_dt = line.split(":", 1)[1].strip().replace("Z", "+00:00")
+                creation_ts = datetime.datetime.fromisoformat(raw_dt).timestamp()
+            except Exception:
+                pass
+    return max(1, int(round(sec * default_fps))), sec, creation_ts
 
 def find_best_offset(ref_audio, target_audio, sr=4000):
     if len(ref_audio) == 0 or len(target_audio) == 0:
@@ -92,6 +101,16 @@ def parse_dnd_paths(raw_data):
             paths.append(raw_data[i:end])
             i = end + 1
     return [p for p in paths if os.path.isfile(p)]
+def add_premiere_label(clip_el, is_synced, is_audio=False):
+    if not is_synced:
+        label_name = "Rose"      # Qizil (topilmagan)
+    elif is_audio:
+        label_name = "Forest"    # Yashil (audio)
+    else:
+        label_name = "Cerulean"  # Ko'k (topilgan video)
+    lbl = ET.SubElement(clip_el, "labels")
+    ET.SubElement(lbl, "label2").text = label_name
+
 def build_multicam_xml(tracks_dict, output_xml, fps=25):
     xmeml = ET.Element("xmeml", version="4")
     seq = ET.SubElement(xmeml, "sequence", id="sequence-1")
@@ -109,23 +128,65 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
     ET.SubElement(v_sc, "width").text = "1920"
     ET.SubElement(v_sc, "height").text = "1080"
     audio = ET.SubElement(media, "audio")
+
+    track_order = ["Kamera 1", "Kamera 2", "Kamera 3", "Kamera 4", "Audio (Diktofon)"]
+
+    for t_name in track_order:
+        clips = tracks_dict.get(t_name, [])
+        if not clips:
+            continue
+        clips.sort(key=lambda x: (x["creation_ts"], os.path.basename(x["path"]).lower()))
+
     all_clips = [c for clips in tracks_dict.values() for c in clips]
     min_offset = min(c["offset"] for c in all_clips)
     for c in all_clips:
         c["start_frame"] = int(round((c["offset"] - min_offset) * fps))
-    max_end = max(c["start_frame"] + c["duration"] for c in all_clips)
-    ET.SubElement(seq, "duration").text = str(max_end)
-    file_counter = 1
-    for t_name in ["Kamera 1", "Kamera 2", "Kamera 3", "Kamera 4", "Audio (Diktofon)"]:
+
+    for t_name in track_order:
         clips = tracks_dict.get(t_name, [])
         if not clips:
             continue
-        clips.sort(key=lambda x: x["start_frame"])
-        last_end = 0
+        cursor = 0
         for c in clips:
-            if c["start_frame"] < last_end:
-                c["start_frame"] = last_end
-            last_end = c["start_frame"] + c["duration"]
+            if c.get("synced", True):
+                if c["start_frame"] < cursor:
+                    c["start_frame"] = cursor
+            else:
+                c["start_frame"] = cursor
+            cursor = c["start_frame"] + c["duration"]
+
+    intervals = sorted((c["start_frame"], c["start_frame"] + c["duration"]) for c in all_clips)
+    merged = []
+    for st, en in intervals:
+        if not merged or st > merged[-1][1]:
+            merged.append([st, en])
+        else:
+            merged[-1][1] = max(merged[-1][1], en)
+
+    def compress_frame(f):
+        removed = 0
+        prev_end = 0
+        for st, en in merged:
+            if st > prev_end:
+                gap = st - prev_end
+                if f >= st:
+                    removed += gap
+                elif f > prev_end:
+                    removed += (f - prev_end)
+            prev_end = en
+        return max(0, f - removed)
+
+    for c in all_clips:
+        c["start_frame"] = compress_frame(c["start_frame"])
+
+    max_end = max(c["start_frame"] + c["duration"] for c in all_clips)
+    ET.SubElement(seq, "duration").text = str(max_end)
+
+    file_counter = 1
+    for t_name in track_order:
+        clips = tracks_dict.get(t_name, [])
+        if not clips:
+            continue
         is_audio_track = (t_name == "Audio (Diktofon)")
         vtrack = None if is_audio_track else ET.SubElement(video, "track")
         atrack = ET.SubElement(audio, "track")
@@ -136,6 +197,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
             file_url = "file://localhost/" + urllib.parse.quote(abs_p, safe="/:")
             fname = os.path.basename(c["path"])
             is_audio_file = os.path.splitext(fname)[1].lower() in [".wav", ".mp3", ".aac", ".m4a", ".flac"]
+            is_synced = c.get("synced", True)
             if vtrack is not None and not is_audio_file:
                 vclip = ET.SubElement(vtrack, "clipitem", id=f"vclip-{file_counter}")
                 ET.SubElement(vclip, "name").text = fname
@@ -147,6 +209,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(vclip, "end").text = str(c["start_frame"] + c["duration"])
                 ET.SubElement(vclip, "in").text = "0"
                 ET.SubElement(vclip, "out").text = str(c["duration"])
+                add_premiere_label(vclip, is_synced, is_audio=False)
                 f_el = ET.SubElement(vclip, "file", id=fid)
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
@@ -158,6 +221,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_media, "video")
                 f_aud = ET.SubElement(f_media, "audio")
                 ET.SubElement(f_aud, "channelcount").text = "2"
+
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
                 ET.SubElement(aclip, "duration").text = str(c["duration"])
@@ -168,6 +232,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(aclip, "end").text = str(c["start_frame"] + c["duration"])
                 ET.SubElement(aclip, "in").text = "0"
                 ET.SubElement(aclip, "out").text = str(c["duration"])
+                add_premiere_label(aclip, is_synced, is_audio=True)
                 ET.SubElement(aclip, "file", id=fid)
             else:
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
@@ -180,6 +245,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(aclip, "end").text = str(c["start_frame"] + c["duration"])
                 ET.SubElement(aclip, "in").text = "0"
                 ET.SubElement(aclip, "out").text = str(c["duration"])
+                add_premiere_label(aclip, is_synced, is_audio=True)
                 f_el = ET.SubElement(aclip, "file", id=fid)
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
@@ -190,6 +256,7 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 f_media = ET.SubElement(f_el, "media")
                 f_aud = ET.SubElement(f_media, "audio")
                 ET.SubElement(f_aud, "channelcount").text = "2"
+
     raw_xml = ET.tostring(xmeml, encoding="utf-8")
     pretty_xml = minidom.parseString(raw_xml).toprettyxml(indent="  ")
     pretty_xml = pretty_xml.replace('<?xml version="1.0" ?>', '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>')
@@ -291,37 +358,53 @@ class AutoSyncMultiCamApp:
                     done += 1
                     self.status.config(text=f"O'qilmoqda ({done}/{total}): {os.path.basename(p)}")
                     arr, _ = extract_audio_envelope(p, sr=sr)
-                    dur_frames, dur_sec = get_media_info(p, default_fps=fps)
-                    parsed[t_name].append({"path": p, "audio": arr, "duration": dur_frames, "dur_sec": dur_sec, "offset": 0.0})
+                    dur_frames, dur_sec, c_ts = get_media_info(p, default_fps=fps)
+                    parsed[t_name].append({
+                        "path": p, "audio": arr, "duration": dur_frames,
+                        "dur_sec": dur_sec, "creation_ts": c_ts,
+                        "offset": 0.0, "synced": True
+                    })
+                parsed[t_name].sort(key=lambda x: (x["creation_ts"], os.path.basename(x["path"]).lower()))
+
             ref_track = "Audio (Diktofon)" if "Audio (Diktofon)" in parsed else list(parsed.keys())[0]
             ref_clips = parsed[ref_track]
-            gap_sec = 2.0
+            gap_sec = 1.0
             ref_timeline = []
             cursor_sec = 0.0
             for rc in ref_clips:
                 rc["offset"] = cursor_sec
+                rc["synced"] = True
                 if len(ref_timeline) > 0:
                     ref_timeline.append(np.zeros(int(gap_sec * sr), dtype=np.float32))
                 ref_timeline.append(rc["audio"])
                 cursor_sec += rc["dur_sec"] + gap_sec
             master_audio = np.concatenate(ref_timeline) if ref_timeline else np.array([], dtype=np.float32)
-            self.status.config(text="Ovoz to'lqinlari solishtirilmoqda...")
+
+            self.status.config(text="Ovoz to'lqinlari va kamera soatlari bo'yicha solishtirilmoqda...")
+            unsynced_count = 0
             for t_name, clips in parsed.items():
                 if t_name == ref_track:
                     continue
-                fallback_cursor = 0.0
+                last_offset_sec = 0.0
                 for c in clips:
                     offset_sec, conf = find_best_offset(master_audio, c["audio"], sr=sr)
                     if conf > 4.5:
                         c["offset"] = offset_sec
-                        fallback_cursor = offset_sec + c["dur_sec"] + 1.0
+                        c["synced"] = True
+                        last_offset_sec = offset_sec + c["dur_sec"]
                     else:
-                        c["offset"] = fallback_cursor
-                        fallback_cursor += c["dur_sec"] + 1.0
+                        c["offset"] = last_offset_sec
+                        c["synced"] = False
+                        unsynced_count += 1
+                        last_offset_sec += c["dur_sec"]
+
             self.status.config(text="Premiere Pro Multi-cam XML yaratilmoqda...")
             build_multicam_xml(parsed, save_path, fps=fps)
-            self.status.config(text="Tayyor! Barcha kameralar sinxronlandi.")
-            messagebox.showinfo("Muvaffaqiyatli", f"Multi-cam XML tayyor!\nSaqlandi: {save_path}")
+            self.status.config(text=f"Tayyor! Topilmagan kliplar (qizil): {unsynced_count} ta.")
+            messagebox.showinfo(
+                "Muvaffaqiyatli",
+                f"Multi-cam XML tayyor!\nTopilgan videolar: Ko'k | Audiolar: Yashil\nTopilmagan kliplar: Qizil ({unsynced_count} ta)\nSaqlandi: {save_path}"
+            )
         except Exception as e:
             self.status.config(text="Xatolik yuz berdi.")
             messagebox.showerror("Xato", str(e))
