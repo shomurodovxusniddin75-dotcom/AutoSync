@@ -1,3 +1,4 @@
+import urllib.parse
 import os
 import sys
 import shutil
@@ -124,7 +125,8 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
         for c in clips:
             fid = f"file-{file_counter}"
             file_counter += 1
-            file_url = "file://localhost/" + os.path.abspath(c["path"]).replace("\\", "/")
+            abs_p = os.path.abspath(c["path"]).replace("\\", "/")
+            file_url = "file://localhost/" + urllib.parse.quote(abs_p, safe="/:")
             fname = os.path.basename(c["path"])
             is_audio_file = os.path.splitext(fname)[1].lower() in [".wav", ".mp3", ".aac", ".m4a", ".flac"]
             if vtrack is not None and not is_audio_file:
@@ -139,6 +141,9 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
                 ET.SubElement(f_el, "duration").text = str(c["duration"])
+                f_media = ET.SubElement(f_el, "media")
+                ET.SubElement(f_media, "video")
+                ET.SubElement(f_media, "audio")
                 aclip = ET.SubElement(atrack, "clipitem", id=f"aclip-{file_counter}")
                 ET.SubElement(aclip, "name").text = fname
                 ET.SubElement(aclip, "duration").text = str(c["duration"])
@@ -159,6 +164,8 @@ def build_multicam_xml(tracks_dict, output_xml, fps=25):
                 ET.SubElement(f_el, "name").text = fname
                 ET.SubElement(f_el, "pathurl").text = file_url
                 ET.SubElement(f_el, "duration").text = str(c["duration"])
+                f_media = ET.SubElement(f_el, "media")
+                ET.SubElement(f_media, "audio")
     xml_str = minidom.parseString(ET.tostring(xmeml)).toprettyxml(indent="  ")
     with open(output_xml, "w", encoding="utf-8") as f:
         f.write(xml_str)
